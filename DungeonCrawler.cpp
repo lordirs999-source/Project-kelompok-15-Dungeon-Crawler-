@@ -42,12 +42,75 @@ int posY = SPAWN_Y;   // baris
 
 bool gameOver = false;
 
+// ---------- Variabel Chest & Shield ----------
+const int JUMLAH_CHEST = 11;        // jumlah chest tersebar rata di labirin
+bool chest[TINGGI][LEBAR] = {false};
+bool punyaShield = false;
+
+// ---------- FUNCTION: menyebar chest secara merata (non-acak) ----------
+void sebarChest() {
+    for (int y = 0; y < TINGGI; y++) {
+        for (int x = 0; x < LEBAR; x++) {
+            chest[y][x] = false;
+        }
+    }
+
+    // Bagi map menjadi 3x4 zona (12 zona, lewati zona spawn kiri atas -> 11 zona)
+    const int ZONA_Y = 3;
+    const int ZONA_X = 4;
+    int tinggiZona = TINGGI / ZONA_Y;
+    int lebarZona  = LEBAR / ZONA_X;
+    int terpasang  = 0;
+
+    for (int zy = 0; zy < ZONA_Y && terpasang < JUMLAH_CHEST; zy++) {
+        for (int zx = 0; zx < ZONA_X && terpasang < JUMLAH_CHEST; zx++) {
+            if (zy == 0 && zx == 0) continue; // lewati zona spawn
+
+            int yAwal  = zy * tinggiZona;
+            int yAkhir = (zy == ZONA_Y - 1) ? TINGGI : (zy + 1) * tinggiZona;
+            int xAwal  = zx * lebarZona;
+            int xAkhir = (zx == ZONA_X - 1) ? LEBAR : (zx + 1) * lebarZona;
+
+            int targetY = (yAwal + yAkhir) / 2;
+            int targetX = (xAwal + xAkhir) / 2;
+
+            int bestY = -1, bestX = -1;
+            int jarakMin = 999999;
+
+            // Pilih petak jalan '.' yang paling dekat dengan titik tengah zona
+            for (int y = yAwal; y < yAkhir; y++) {
+                for (int x = xAwal; x < xAkhir; x++) {
+                    if (peta[y][x] == '.' && !(y == SPAWN_Y && x == SPAWN_X)) {
+                        int dy = (y > targetY) ? (y - targetY) : (targetY - y);
+                        int dx = (x > targetX) ? (x - targetX) : (targetX - x);
+                        int jarak = dy + dx;
+                        if (jarak < jarakMin) {
+                            jarakMin = jarak;
+                            bestY = y;
+                            bestX = x;
+                        }
+                    }
+                }
+            }
+
+            if (bestY != -1) {
+                chest[bestY][bestX] = true;
+                terpasang++;
+            }
+        }
+    }
+}
+
 // FUNCTION: menggambar map ke layar
 void gambarPeta() {
     for (int y = 0; y < TINGGI; y++) {
         for (int x = 0; x < LEBAR; x++) {
             char petak = peta[y][x];
-            if (petak == '#') {
+            if (chest[y][x]) { // gambar chest "$"
+                attron(COLOR_PAIR(7) | A_BOLD);
+                mvaddch(y + OFFSET_Y, x + OFFSET_X, '$');
+                attroff(COLOR_PAIR(7) | A_BOLD);
+            } else if (petak == '#') {
                 attron(COLOR_PAIR(1));
                 mvaddch(y + OFFSET_Y, x + OFFSET_X, '#');
                 attroff(COLOR_PAIR(1));
@@ -66,9 +129,11 @@ void gambarPeta() {
 
 // FUNCTION: menggambar karakter
 void gambarPemain() {
-    attron(COLOR_PAIR(3) | A_BOLD);
+    // Jika punya shield pakai COLOR_PAIR(6) (biru), jika tidak kembali ke COLOR_PAIR(3) (kuning)
+    int warnaPemain = punyaShield ? 6 : 3;
+    attron(COLOR_PAIR(warnaPemain) | A_BOLD);
     mvaddch(posY + OFFSET_Y, posX + OFFSET_X, '@');
-    attroff(COLOR_PAIR(3) | A_BOLD);
+    attroff(COLOR_PAIR(warnaPemain) | A_BOLD);
 }
 
 // ---------- FUNCTION: cek apakah posisi masih di dalam area map ----------
@@ -93,8 +158,19 @@ void gerak(int dy, int dx) {
     posY = yBaru;
     posX = xBaru;
 
+    // Cek jika pemain mengambil chest "$"
+    if (chest[posY][posX]) {
+        chest[posY][posX] = false;
+        punyaShield = true;
+    }
+
     if (peta[posY][posX] == '*') {
-        gameOver = true;              // kena trap
+        // Jika punya shield, kebal 1x lalu shield hilang
+        if (punyaShield) {
+            punyaShield = false;
+        } else {
+            gameOver = true;          // kena trap
+        }
     }
 }
 
@@ -103,6 +179,8 @@ void resetGame() {
     posX = SPAWN_X;
     posY = SPAWN_Y;
     gameOver = false;
+    punyaShield = false;              // reset status shield
+    sebarChest();                     // kembalikan semua chest ke posisi semula
 }
 
 // ---------- FUNCTION: layar game over ----------
@@ -148,6 +226,8 @@ int main() {
         init_pair(3, COLOR_YELLOW, COLOR_BLACK);   // pemain
         init_pair(4, COLOR_RED,    COLOR_BLACK);   // trap
         init_pair(5, COLOR_WHITE,  COLOR_RED);     // tulisan game over
+        init_pair(6, COLOR_BLUE,   COLOR_BLACK);   // pemain (mode shield)
+        init_pair(7, COLOR_CYAN,   COLOR_BLACK);   // chest "$"
     }
 
     // --- cek ukuran terminal cukup untuk map ---
@@ -160,6 +240,8 @@ int main() {
         return 1;
     }
 
+    sebarChest();             // pasang chest merata saat game mulai
+
     int ch;
     bool jalan = true;
 
@@ -167,12 +249,17 @@ int main() {
         erase();                  // erase() lebih halus dari clear(), tidak kedip
         gambarPeta();
         gambarPemain();
-        mvprintw(TINGGI + 3, 2, "Posisi  : x=%d  y=%d", posX, posY);
+        mvprintw(TINGGI + 3, 2, "Posisi  : x=%d  y=%d   | Shield: %s",
+                 posX, posY, punyaShield ? "AKTIF (1x)" : "Tidak ada");
         mvprintw(TINGGI + 4, 2, "Kontrol : Panah / WASD untuk jalan, Q untuk keluar");
         attron(COLOR_PAIR(4) | A_BOLD);
         mvprintw(TINGGI + 5, 2, "*");
         attroff(COLOR_PAIR(4) | A_BOLD);
-        printw(" = trap, jangan diinjak!");
+        printw(" = trap, jangan diinjak!   ");
+        attron(COLOR_PAIR(7) | A_BOLD);
+        printw("$");
+        attroff(COLOR_PAIR(7) | A_BOLD);
+        printw(" = chest (shield 1x)");
         refresh();
 
         if (gameOver) {
@@ -212,11 +299,6 @@ int main() {
                 break;
         }
     }
-
-    endwin();
-    return 0;
-}
-
 
     endwin();
     return 0;
